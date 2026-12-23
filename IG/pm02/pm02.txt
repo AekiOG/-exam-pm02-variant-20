@@ -1,0 +1,259 @@
+Все команды выполняются от имени root, где не сказано иначе. Зайти под root - "su -" и ввести пароль
+
+Чтобы не писать все вручную можете скачать на машину с графикой архив и копировать команды для второй машины
+Чтобы копировать команды на первую машину подключитесь к ней по SSH с второй (после того как зададите адресацию):
+
+ssh обычный_пользователь@172.28.20.1
+
+Задание 1. Задайте сетевые параметры. Сделайте выгрузку эхо-запросов через Wireshark.
+
+Установите текстовый редактор nano, если его не окажется на машинах - apt-get install nano
+
+На машине без графики:
+
+Посмотрите имя интерфейса смотрящего в локальную сеть (ip -c a). Им окажется интерфейс без IP-адреса.
+Далее:
+
+nano /etc/net/ifaces/enp0s7/ipv4address
+Сюда впишите IP-адрес - 172.28.20.(1 или 2)/24
+Имя папки enp0s7 поменяйте на имя интерфейса, выясненное раньше.
+Если папки с таким именем не окажется, посмотрите, не ошиблись
+ли вы в имени интерфейса. Если не ошиблись, то создайте папку
+mkdir /etc/net/ifaces/имя_интерфейса
+
+nano /etc/net/ifaces/enp0s7/resolv.conf
+Сюда впишите: nameserver 172.28.20.1
+
+nano /etc/net/ifaces/enp0s7/options
+Сюда впишите следующее содержимое 
+
+BOOTPROTO=static
+TYPE=eth
+NM_CONTROLLED=no
+DISABLED=no
+CONFIG_WIRELESS=no
+CONFIG_IPV4=yes
+SYSTEMD_CONTROLLED=no
+ONBOOT=yes
+CONFIG_IPV6=no
+
+systemctl restart network
+
+nano /etc/resolconf.conf
+В строчке interface_order добавьте в конец (до кавычки) имя интерфейса локальной сети
+resolvconf -u
+
+Проверьте появились ли адреса - ip -c a
+
+Начните пинговать адрес машины с графикой.
+
+На машине с графикой:
+
+#Если графики нет:
+#apt-get install lightdm gnome3-default
+#systemctl set-default graphical.target
+#Перезагрузитесь
+
+Установите адрес и адрес DNS сервера для интерфейса локальной сети через графику.
+
+nano /etc/resolvconf.conf
+В строчке interface_order добавьте в конец (до кавычки) имя интерфейса локальной сети
+resolvconf -u
+
+Установите Wireshark
+apt-get install wireshark
+
+Откройте Wireshark от имени root командой
+wireshark
+
+Начните выполнять захват пакетов на интерфейсе локальной сети.
+Ищите строчки, содержащие ICMP, если они есть - останавливайте захват, делайте
+выгрузку (Ctrl+S), куда удобно. 
+
+Первое задание выполнено
+
+
+
+Задание 2. Установите Ansible. Выполните Playbook.
+
+На обеих машинах:
+
+apt-get install ansible
+
+nano /etc/hosts
+Вписать следующее:
+
+172.28.20.1 srv-1-20.exam-pm.aitu
+172.28.20.2 srv-2-20.exam-pm.aitu
+
+useradd ans -s /bin/bash --groups wheel
+
+passwd ans
+Задайте пароль 123
+
+nano /etc/sudoers
+Вписать следующее:
+
+ans ALL=(ALL:ALL) NOPASSWD: ALL
+
+На одной из двух машин:
+
+ssh-keygen
+Три раза Enter
+
+ssh-copy-id ans@srv1-20.exam-pm.aitu
+ssh-copy-id ans@srv2-20.exam-pm.aitu
+Везде отвечаете yes и вводите пароль 123
+
+cd
+
+nano inv.ini
+Впишите следующее:
+
+[hosts]
+srv-1-20.exam-pm.aitu
+srv-2-20.exam-pm.aitu
+
+ansible all -m ping -i inv.ini -u ans
+Если две зеленые надписи, то Ansible работает
+
+nano book.yaml
+Впишите следующее, заменив цифру в последней строчке:
+
+- name: exam
+  become: true
+  hosts: hosts
+  tasks:
+  - name: Intsalling atop and btop
+    apt_rpm:
+      name:
+      - atop
+      - btop
+      state: present
+  - name: Inserting Line
+    ansible.builtin.lineinfile:
+      path: /etc/hosts
+      line: 172.28.20.1 mynewsite.aitu
+
+Второе задание выполнено
+
+
+
+Задание 3. Развернуть Samba AD DC. Ввести машину в домен. Создать пользователей.
+
+На первой машине:
+
+apt-get install task-samba-dc
+
+systemctl disable --now bind krb5kdc nmb smb slapd
+rm -f /etc/samba/smb.conf
+rm -rf /var/lib/samba
+rm -rf /var/cache/samba
+mkdir -p /var/lib/samba/sysvol
+
+samba-tool domain provision --realm=exam-pm.aitu --domain domain --adminpass='P@ssw0rd' --dns-backend=SAMBA_INTERNAL --server-role=dc
+
+cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+Нажмите y, затем Enter
+
+systemctl enable --now samba
+
+samba-tool user add user20
+
+samba-tool user add admin20
+
+samba-tool group addmembers 'Domain Admins' admin20
+
+На второй машине:
+
+apt-get install task-auth-ad-sssd
+
+kinit administrator
+
+system-auth write ad exam-pm.aitu srv-2-20 DOMAIN 'administrator' 'P@ssw0rd'
+
+reboot
+
+roleadd 'Domain Admins' localadmins
+
+Третье задание задание выполнено. Можете проверить, войдя под cозданным пользователем admin, прописав затем su -.
+У обычного пользователя такой возможности нет.
+
+
+
+Задание 4. Dockerfile для сайта
+
+Задание выполняется целиком на второй машине
+
+apt-get install docker-ce
+systemctl enable docker --now
+
+mkdir -p /srv/www && cd /srv/www
+Скопируйте все файлы из папки four в /srv/www/
+Для этого откройте папку в проводнике, нажмите ПКМ по пустому месту -> открыть в консоли
+su -
+cp * /srv/www
+cd /srv/www
+
+nano index.html
+Замените 3 на 20
+
+docker build . -t nginx:zadanie4
+docker run -d -p 80:80 --name nginx-srv2 nginx:zadanie4
+
+curl localhost
+Вывод:
+
+<!DOCTYPE HTML>
+<html>
+<body>
+<p>20 - site</p>
+</body>
+</html>
+
+Четвертое задание выполнено
+
+
+
+Задание 5. Dockerfile для прокси
+
+Чтобы не писать файлы вручную, откройте папку five в проводнике на второй машине,
+перейдите в консоль как в четвертом задании
+scp * обычный_пользователь@172.28.20.1:/home/обычный_пользователь
+Введите пароль обычного пользователя
+
+На первой машине:
+cd /home/обычный_пользователь
+
+nano index.html
+Замените 3 на 20
+
+nano default.conf
+В строчке proxy_pass замените 3 в IP-адресе на 20
+
+apt-get install docker-ce
+systemctl enable docker --now
+
+docker build . -t ngixn:zadanie5
+
+docker run -d -p 80:80 --name nginx-srv1 nginx:zadanie5
+
+curl localhost
+Вывод:
+<!DOCTYPE HTML>
+<html>
+<body>
+<p>20 - proxy</p>
+</body>
+</html>
+
+curl mynewsite.aitu
+Вывод:
+<!DOCTYPE HTML>
+<html>
+<body> 
+<p>20 - site</p>
+</body>
+</html>
+
+Пятое задание выполнено
